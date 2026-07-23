@@ -17,8 +17,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-import psycopg2
-import psycopg2.extras
+import psycopg
+import psycopg.rows
 from flask import Flask, request, jsonify, session, redirect, url_for, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -49,7 +49,7 @@ PLANOS_DIAS = {
 
 
 def get_db():
-    conn = psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+    conn = psycopg.connect(DATABASE_URL, row_factory=psycopg.rows.dict_row)
     return conn
 
 
@@ -262,7 +262,7 @@ def api_registrar():
                 VALUES (%s, 'trial', %s, %s, 'ATIVA')
             """, (customer_id, DIAS_TRIAL, expira_em))
         conn.commit()
-    except psycopg2.errors.UniqueViolation:
+    except psycopg.errors.UniqueViolation:
         conn.rollback()
         return jsonify({"error": "E-mail já cadastrado"}), 409
     finally:
