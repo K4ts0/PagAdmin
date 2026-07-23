@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel Administrativo — Login</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --text-dim: #64748b;
+    --accent: #4361ee; --accent-hover: #3448c5;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text);
+    min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 40px; width: 100%; max-width: 380px; box-shadow: 0 8px 30px rgba(0,0,0,0.06);
+  }
+  .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .logo-icon { width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), #3b82f6); display:flex; align-items:center; justify-content:center; color:#fff; }
+  .logo-text { font-weight: 700; font-size: 1.1rem; }
+  .logo-sub { font-size: .75rem; color: var(--text-dim); }
+  h1 { font-size: 1.25rem; margin-bottom: 4px; }
+  p.sub { color: var(--text-dim); font-size: .875rem; margin-bottom: 24px; }
+  label { display: block; font-size: .8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-dim); }
+  input { width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: .95rem; margin-bottom: 16px; }
+  input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(67,97,238,0.15); }
+  button { width: 100%; padding: 12px; border: none; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; font-size: .95rem; cursor: pointer; }
+  button:hover { background: var(--accent-hover); }
+  .hidden { display: none; }
+  .pergunta-box { background: #eef2ff; border: 1px solid rgba(67,97,238,.2); border-radius: 10px; padding: 10px 14px; font-size: .85rem; margin-bottom: 16px; }
+  .erro { background: rgba(239,68,68,.08); border: 1px solid rgba(239,68,68,.2); color: var(--danger); padding: 10px 14px; border-radius: 10px; font-size: .85rem; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo"><div class="logo-icon"><i class="fas fa-shield-halved"></i></div><div><div class="logo-text">Painel Administrativo</div><div class="logo-sub">UNISYSTEM</div></div></div>
+  <h1>Acesso restrito</h1>
+  <p class="sub">Somente o administrador do sistema acessa esta página.</p>
+
+  {% if erro %}<div class="erro"><i class="fas fa-circle-exclamation"></i> Usuário, senha ou resposta de segurança incorretos.</div>{% endif %}
+
+  <form id="formLogin" method="post" action="/login">
+    <div id="passoUsuario">
+      <label>Usuário</label>
+      <input type="text" name="usuario" id="inputUsuario" autocomplete="username" required>
+      <button type="button" id="btnContinuar">Continuar</button>
+    </div>
+
+    <div id="passoSenha" class="hidden">
+      <div class="pergunta-box"><i class="fas fa-circle-question"></i> <span id="perguntaTexto"></span></div>
+      <label>Resposta de segurança</label>
+      <input type="text" name="resposta_seguranca" id="inputResposta" autocomplete="off" required>
+      <label>Senha</label>
+      <input type="password" name="senha" id="inputSenha" autocomplete="current-password" required>
+      <button type="submit">Entrar</button>
+    </div>
+  </form>
+</div>
+<script>
+  const passoUsuario = document.getElementById('passoUsuario');
+  const passoSenha = document.getElementById('passoSenha');
+  document.getElementById('btnContinuar').addEventListener('click', async () => {
+    const usuario = document.getElementById('inputUsuario').value.trim();
+    if (!usuario) return;
+    const res = await fetch('/login/pergunta', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({usuario}) });
+    const j = await res.json();
+    document.getElementById('perguntaTexto').textContent = j.pergunta || 'Usuário não encontrado — verifique e tente novamente.';
+    if (j.pergunta) {
+      passoUsuario.classList.add('hidden');
+      passoSenha.classList.remove('hidden');
+      document.getElementById('inputResposta').focus();
+    }
+  });
+</script>
+</body>
+</html>
