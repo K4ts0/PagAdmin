@@ -6,13 +6,18 @@ existir e schema.sql já tiver sido executado. Ele nunca deve rodar automaticame
 no servidor — é só para você mesmo criar/gerenciar seu próprio acesso.
 
 Uso:
-    set DATABASE_URL=postgresql://...   (Windows / PowerShell: $env:DATABASE_URL="...")
-    python criar_admin.py
+    PowerShell (padrão no Windows/VSCode):
+        $env:DATABASE_URL = "postgresql://..."
+        python criar_admin.py
+
+    CMD (prompt de comando clássico, NÃO PowerShell):
+        set DATABASE_URL=postgresql://...
+        python criar_admin.py
 """
 import getpass
 import os
 
-import psycopg2
+import psycopg
 from werkzeug.security import generate_password_hash
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
@@ -34,7 +39,7 @@ def main():
     if not pergunta or not resposta:
         raise SystemExit("Pergunta e resposta de segurança são obrigatórias.")
 
-    conn = psycopg2.connect(DATABASE_URL)
+    conn = psycopg.connect(DATABASE_URL)
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM admin_users WHERE usuario = %s", (usuario,))
