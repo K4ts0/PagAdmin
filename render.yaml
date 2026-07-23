@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: unisystem-admin-portal
+    runtime: python
+    plan: free
+    rootDir: admin_portal
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false

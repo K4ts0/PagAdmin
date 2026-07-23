@@ -1,0 +1,324 @@
+"""
+Portal Administrativo — controla clientes (lojas usando o UNISYSTEM) e suas licenças.
+
+Este é um projeto SEPARADO do sistema local (Flask + SQLite) usado nas lojas.
+Ele roda na internet (Render) com banco de dados na nuvem (Supabase/Postgres),
+e é o único lugar onde o dono do negócio (você) consegue:
+  - ver todos os clientes cadastrados e há quanto tempo cada um está online
+  - ver quantos dias de licença cada cliente ainda tem
+  - emitir/renovar licenças
+
+O programa local de cada cliente fala com este portal por duas rotas públicas
+(/api/registrar e /api/checkin) — o resto (login, painel) é só para você.
+"""
+
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+
+import psycopg2
+import psycopg2.extras
+from flask import Flask, request, jsonify, session, redirect, url_for, render_template
+from werkzeug.security import generate_password_hash, check_password_hash
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY")
+if not app.secret_key:
+    raise RuntimeError("Defina a variável de ambiente SECRET_KEY antes de rodar o portal.")
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("Defina a variável de ambiente DATABASE_URL (string de conexão do Supabase).")
+
+# Cliente é considerado "online" se falou com o portal nos últimos X minutos
+JANELA_ONLINE_MINUTOS = 15
+
+# Dias de teste grátis concedidos automaticamente no primeiro cadastro
+DIAS_TRIAL = 3
+
+PLANOS_DIAS = {
+    "trial": DIAS_TRIAL,
+    "diaria": 1,
+    "semanal": 7,
+    "mensal": 30,
+    "trimestral": 90,
+    "semestral": 180,
+    "anual": 365,
+}
+
+
+def get_db():
+    conn = psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
+    return conn
+
+
+def agora():
+    return datetime.now(timezone.utc)
+
+
+# ============================================================
+# AUTENTICAÇÃO DO PAINEL (só você acessa — usuário + senha + pergunta de segurança)
+# ============================================================
+
+def login_requerido(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not session.get("admin_id"):
+            return redirect(url_for("login"))
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "GET":
+        if session.get("admin_id"):
+            return redirect(url_for("dashboard"))
+        return render_template("login.html", erro=request.args.get("erro"))
+
+    usuario = (request.form.get("usuario") or "").strip()
+    senha = request.form.get("senha") or ""
+    resposta = (request.form.get("resposta_seguranca") or "").strip()
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM admin_users WHERE usuario = %s", (usuario,))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if (
+        not row
+        or not check_password_hash(row["senha_hash"], senha)
+        or not check_password_hash(row["resposta_seguranca_hash"], resposta.lower())
+    ):
+        return redirect(url_for("login", erro="1"))
+
+    session["admin_id"] = str(row["id"])
+    session["admin_usuario"] = row["usuario"]
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/login/pergunta", methods=["POST"])
+def login_pergunta():
+    """Usado pelo front-end para buscar a pergunta de segurança de um usuário
+    antes de mostrar o campo de resposta (evita expor a lista de usuários)."""
+    usuario = (request.get_json(silent=True) or {}).get("usuario", "").strip()
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT pergunta_seguranca FROM admin_users WHERE usuario = %s", (usuario,))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    return jsonify({"pergunta": row["pergunta_seguranca"] if row else None})
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# ============================================================
+# PAINEL (protegido)
+# ============================================================
+
+@app.route("/")
+@login_requerido
+def dashboard():
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT c.*,
+                       l.plano, l.expira_em, l.status as licenca_status
+                FROM customers c
+                LEFT JOIN LATERAL (
+                    SELECT * FROM licenses
+                    WHERE customer_id = c.id
+                    ORDER BY expira_em DESC
+                    LIMIT 1
+                ) l ON true
+                ORDER BY c.criado_em DESC
+            """)
+            clientes = cur.fetchall()
+    finally:
+        conn.close()
+
+    limite_online = agora() - timedelta(minutes=JANELA_ONLINE_MINUTOS)
+    resultado = []
+    for c in clientes:
+        d = dict(c)
+        expira_em = d.get("expira_em")
+        if expira_em:
+            dias_restantes = (expira_em - agora()).days
+            d["dias_restantes"] = max(0, dias_restantes)
+            d["licenca_ativa"] = expira_em > agora() and d.get("licenca_status") == "ATIVA"
+        else:
+            d["dias_restantes"] = None
+            d["licenca_ativa"] = False
+        last_seen = d.get("last_seen_at")
+        d["online"] = bool(last_seen and last_seen > limite_online)
+        resultado.append(d)
+
+    total_online = sum(1 for c in resultado if c["online"])
+    return render_template("dashboard.html", clientes=resultado, total_online=total_online,
+                            planos=PLANOS_DIAS, admin_usuario=session.get("admin_usuario"))
+
+
+@app.route("/clientes/<customer_id>/renovar", methods=["POST"])
+@login_requerido
+def renovar_licenca(customer_id):
+    plano = request.form.get("plano", "mensal")
+    dias = PLANOS_DIAS.get(plano)
+    if not dias:
+        try:
+            dias = int(request.form.get("dias_customizado") or 0)
+        except ValueError:
+            dias = 0
+    if dias <= 0:
+        return redirect(url_for("dashboard"))
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            # Se já existe licença ativa (não vencida), estende a partir do vencimento
+            # atual em vez de a partir de agora — assim o cliente não perde dias que
+            # ainda tinha ao renovar antes de vencer.
+            cur.execute("""
+                SELECT expira_em FROM licenses
+                WHERE customer_id = %s AND status = 'ATIVA' AND expira_em > %s
+                ORDER BY expira_em DESC LIMIT 1
+            """, (customer_id, agora()))
+            atual = cur.fetchone()
+            base = atual["expira_em"] if atual else agora()
+            nova_expiracao = base + timedelta(days=dias)
+
+            cur.execute("""
+                INSERT INTO licenses (customer_id, plano, dias_totais, expira_em, status, emitido_por)
+                VALUES (%s, %s, %s, %s, 'ATIVA', %s)
+            """, (customer_id, plano, dias, nova_expiracao, session.get("admin_usuario")))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/clientes/<customer_id>/cancelar", methods=["POST"])
+@login_requerido
+def cancelar_licenca(customer_id):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE licenses SET status = 'CANCELADA'
+                WHERE customer_id = %s AND status = 'ATIVA'
+            """, (customer_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    return redirect(url_for("dashboard"))
+
+
+# ============================================================
+# API PÚBLICA — chamada pelo programa local de cada cliente
+# ============================================================
+
+@app.route("/api/registrar", methods=["POST"])
+def api_registrar():
+    data = request.get_json(silent=True) or {}
+    nome = (data.get("nome") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    cidade = (data.get("cidade") or "").strip()
+    bairro = (data.get("bairro") or "").strip()
+    telefone = (data.get("telefone") or "").strip()
+    install_id = (data.get("install_id") or "").strip() or str(uuid.uuid4())
+
+    if not nome or not email:
+        return jsonify({"error": "Nome e e-mail são obrigatórios"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM customers WHERE install_id = %s", (install_id,))
+            existente = cur.fetchone()
+            if existente:
+                return jsonify({"error": "Este dispositivo já está cadastrado", "install_id": install_id}), 409
+
+            cur.execute("""
+                INSERT INTO customers (install_id, nome, email, cidade, bairro, telefone, last_seen_at, last_seen_ip)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """, (install_id, nome, email, cidade, bairro, telefone, agora(), request.remote_addr))
+            customer_id = cur.fetchone()["id"]
+
+            expira_em = agora() + timedelta(days=DIAS_TRIAL)
+            cur.execute("""
+                INSERT INTO licenses (customer_id, plano, dias_totais, expira_em, status)
+                VALUES (%s, 'trial', %s, %s, 'ATIVA')
+            """, (customer_id, DIAS_TRIAL, expira_em))
+        conn.commit()
+    except psycopg2.errors.UniqueViolation:
+        conn.rollback()
+        return jsonify({"error": "E-mail já cadastrado"}), 409
+    finally:
+        conn.close()
+
+    return jsonify({
+        "install_id": install_id,
+        "licenca": {"ativa": True, "plano": "trial", "dias_restantes": DIAS_TRIAL,
+                    "expira_em": expira_em.isoformat()}
+    }), 201
+
+
+@app.route("/api/checkin", methods=["POST"])
+def api_checkin():
+    data = request.get_json(silent=True) or {}
+    install_id = (data.get("install_id") or "").strip()
+    if not install_id:
+        return jsonify({"error": "install_id é obrigatório"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM customers WHERE install_id = %s", (install_id,))
+            cliente = cur.fetchone()
+            if not cliente:
+                return jsonify({"error": "install_id não encontrado", "cadastrado": False}), 404
+
+            cur.execute("""
+                UPDATE customers SET last_seen_at = %s, last_seen_ip = %s, app_version = %s
+                WHERE id = %s
+            """, (agora(), request.remote_addr, data.get("app_version"), cliente["id"]))
+
+            cur.execute("""
+                SELECT * FROM licenses WHERE customer_id = %s
+                ORDER BY expira_em DESC LIMIT 1
+            """, (cliente["id"],))
+            licenca = cur.fetchone()
+        conn.commit()
+    finally:
+        conn.close()
+
+    if not licenca:
+        return jsonify({"licenca": {"ativa": False, "dias_restantes": 0}})
+
+    ativa = licenca["status"] == "ATIVA" and licenca["expira_em"] > agora()
+    dias_restantes = max(0, (licenca["expira_em"] - agora()).days)
+    return jsonify({
+        "licenca": {
+            "ativa": ativa,
+            "plano": licenca["plano"],
+            "dias_restantes": dias_restantes,
+            "expira_em": licenca["expira_em"].isoformat(),
+            "status": licenca["status"],
+        }
+    })
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5001)))
