@@ -16,11 +16,17 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from zoneinfo import ZoneInfo
 
 import psycopg
 import psycopg.rows
 from flask import Flask, request, jsonify, session, redirect, url_for, render_template
 from werkzeug.security import generate_password_hash, check_password_hash
+
+# O banco guarda tudo em UTC (padrão, e evita ambiguidade com clientes em fusos
+# diferentes) — isso aqui é só para EXIBIR os horários no fuso de quem administra
+# o painel. Ajuste se um dia o painel for usado por alguém em outro fuso.
+FUSO_EXIBICAO = ZoneInfo("America/Sao_Paulo")
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY")
@@ -139,11 +145,11 @@ def dashboard():
                 LEFT JOIN LATERAL (
                     SELECT * FROM licenses
                     WHERE customer_id = c.id
-                    ORDER BY expira_em DESC
+                    ORDER BY (status = 'ATIVA' AND expira_em > %s) DESC, expira_em DESC
                     LIMIT 1
                 ) l ON true
                 ORDER BY c.criado_em DESC
-            """)
+            """, (agora(),))
             clientes = cur.fetchall()
     finally:
         conn.close()
@@ -162,6 +168,7 @@ def dashboard():
             d["licenca_ativa"] = False
         last_seen = d.get("last_seen_at")
         d["online"] = bool(last_seen and last_seen > limite_online)
+        d["last_seen_at"] = last_seen.astimezone(FUSO_EXIBICAO) if last_seen else None
         resultado.append(d)
 
     total_online = sum(1 for c in resultado if c["online"])
@@ -297,8 +304,9 @@ def api_checkin():
 
             cur.execute("""
                 SELECT * FROM licenses WHERE customer_id = %s
-                ORDER BY expira_em DESC LIMIT 1
-            """, (cliente["id"],))
+                ORDER BY (status = 'ATIVA' AND expira_em > %s) DESC, expira_em DESC
+                LIMIT 1
+            """, (cliente["id"], agora()))
             licenca = cur.fetchone()
         conn.commit()
     finally:
