@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel Administrativo — Clientes</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --text-dim: #64748b;
+    --accent: #4361ee; --accent-light: #eef2ff;
+    --success: #10b981; --success-light: #d1fae5;
+    --danger: #ef4444; --danger-light: #fee2e2;
+    --warning: #f59e0b; --warning-light: #fef3c7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); }
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; }
+  .logo { display: flex; align-items: center; gap: 12px; font-weight: 700; }
+  .logo-icon { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), #3b82f6); display:flex; align-items:center; justify-content:center; color:#fff; }
+  .user-badge { font-size: .85rem; color: var(--text-dim); display:flex; align-items:center; gap:12px; }
+  .user-badge a { color: var(--danger); text-decoration: none; font-weight: 600; }
+  main { padding: 32px; max-width: 1200px; margin: 0 auto; }
+  .stats { display: flex; gap: 16px; margin-bottom: 28px; flex-wrap: wrap; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; min-width: 180px; }
+  .stat-value { font-size: 1.6rem; font-weight: 700; }
+  .stat-label { font-size: .8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  th, td { padding: 14px 18px; text-align: left; font-size: .875rem; border-bottom: 1px solid var(--border); }
+  th { background: #f1f5f9; font-weight: 600; color: var(--text-dim); text-transform: uppercase; font-size: .7rem; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: .75rem; font-weight: 600; }
+  .badge-online { background: var(--success-light); color: #065f46; }
+  .badge-offline { background: #f1f5f9; color: var(--text-dim); }
+  .badge-ativa { background: var(--success-light); color: #065f46; }
+  .badge-vencendo { background: var(--warning-light); color: #92400e; }
+  .badge-expirada { background: var(--danger-light); color: #991b1b; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot-online { background: var(--success); box-shadow: 0 0 0 3px var(--success-light); }
+  .dot-offline { background: #cbd5e1; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  select, button { font-family: inherit; font-size: .8rem; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); }
+  button { background: var(--accent); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+  button.secondary { background: var(--danger-light); color: #991b1b; }
+  .muted { color: var(--text-dim); font-size: .8rem; }
+  .empty { text-align: center; padding: 60px 20px; color: var(--text-dim); }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><div class="logo-icon"><i class="fas fa-shield-halved"></i></div> Painel Administrativo</div>
+  <div class="user-badge"><i class="fas fa-user-circle"></i> {{ admin_usuario }} &nbsp;·&nbsp; <a href="/logout">Sair</a></div>
+</header>
+<main>
+  <div class="stats">
+    <div class="stat-card"><div class="stat-value">{{ clientes|length }}</div><div class="stat-label">Clientes cadastrados</div></div>
+    <div class="stat-card"><div class="stat-value">{{ total_online }}</div><div class="stat-label">Online agora</div></div>
+    <div class="stat-card"><div class="stat-value">{{ clientes|selectattr('licenca_ativa')|list|length }}</div><div class="stat-label">Com licença ativa</div></div>
+  </div>
+
+  {% if clientes %}
+  <table>
+    <thead>
+      <tr>
+        <th>Cliente</th><th>Contato</th><th>Cidade/Bairro</th><th>Status</th><th>Licença</th><th>Ações</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in clientes %}
+      <tr>
+        <td><strong>{{ c.nome }}</strong><div class="muted">{{ c.email }}</div></td>
+        <td>{{ c.telefone or '-' }}</td>
+        <td>{{ c.cidade or '-' }}{% if c.bairro %} — {{ c.bairro }}{% endif %}</td>
+        <td>
+          {% if c.online %}
+            <span class="badge badge-online"><span class="dot dot-online"></span> Online</span>
+          {% else %}
+            <span class="badge badge-offline"><span class="dot dot-offline"></span> Offline</span>
+          {% endif %}
+          <div class="muted">{% if c.last_seen_at %}último acesso: {{ c.last_seen_at.strftime('%d/%m/%Y %H:%M') }}{% else %}nunca acessou{% endif %}</div>
+        </td>
+        <td>
+          {% if c.licenca_ativa %}
+            {% if c.dias_restantes <= 3 %}
+              <span class="badge badge-vencendo"><i class="fas fa-triangle-exclamation"></i> {{ c.dias_restantes }} dia(s) restante(s)</span>
+            {% else %}
+              <span class="badge badge-ativa">{{ c.dias_restantes }} dias restantes</span>
+            {% endif %}
+          {% else %}
+            <span class="badge badge-expirada">Licença expirada</span>
+          {% endif %}
+          <div class="muted">plano: {{ c.plano or '-' }}</div>
+        </td>
+        <td>
+          <form class="actions" method="post" action="/clientes/{{ c.id }}/renovar">
+            <select name="plano">
+              {% for nome_plano, dias in planos.items() %}
+              <option value="{{ nome_plano }}">{{ nome_plano }} ({{ dias }}d)</option>
+              {% endfor %}
+            </select>
+            <button type="submit"><i class="fas fa-rotate"></i> Renovar</button>
+          </form>
+          {% if c.licenca_ativa %}
+          <form method="post" action="/clientes/{{ c.id }}/cancelar" style="margin-top:6px;">
+            <button type="submit" class="secondary"><i class="fas fa-ban"></i> Cancelar licença</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty"><i class="fas fa-inbox" style="font-size:2rem;"></i><p style="margin-top:12px;">Nenhum cliente cadastrado ainda.</p></div>
+  {% endif %}
+</main>
+</body>
+</html>
