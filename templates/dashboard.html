@@ -80,7 +80,7 @@
   <table>
     <thead>
       <tr>
-        <th>Cliente</th><th>Contato</th><th>Cidade/Bairro</th><th>Status</th><th>Licença</th><th>Ações</th>
+        <th>Cliente</th><th>Contato</th><th>Cidade/Bairro</th><th>Status</th><th>Licença</th><th>Backup</th><th>Ações</th>
       </tr>
     </thead>
     <tbody>
@@ -108,6 +108,14 @@
             <span class="badge badge-expirada">Licença expirada</span>
           {% endif %}
           <div class="muted">plano: {{ c.plano or '-' }}</div>
+        </td>
+        <td>
+          {% if c.backup_em %}
+            <div class="muted">{{ c.backup_em.strftime('%d/%m/%Y %H:%M') }}</div>
+            <a href="/clientes/{{ c.id }}/backup/download"><button type="button"><i class="fas fa-download"></i> Baixar</button></a>
+          {% else %}
+            <div class="muted">Nenhum backup ainda</div>
+          {% endif %}
         </td>
         <td>
           <form class="actions" method="post" action="/clientes/{{ c.id }}/renovar">
