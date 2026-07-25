@@ -41,3 +41,12 @@ create table if not exists licenses (
 create index if not exists idx_licenses_customer on licenses(customer_id);
 create index if not exists idx_licenses_expira on licenses(expira_em);
 create index if not exists idx_customers_install on customers(install_id);
+
+-- Configurações gerais do portal (ex: QR Code Pix do dono do negócio, mostrado
+-- pros clientes pagarem a licença). Chave/valor simples; o valor da imagem é
+-- guardado como data URI (base64) direto no banco, já que o Render não mantém
+-- arquivos em disco entre deploys.
+create table if not exists portal_config (
+    chave text primary key,
+    valor text
+);
