@@ -50,3 +50,39 @@ create table if not exists portal_config (
     chave text primary key,
     valor text
 );
+
+-- Backup dos dados de negócio de cada loja (produtos, serviços, clientes,
+-- atendimentos, compras etc.), enviado automaticamente pelo programa local a
+-- cada 24h. Guarda só o backup MAIS RECENTE de cada loja (não um histórico),
+-- pra não crescer sem limite — o objetivo é permitir restaurar o estado mais
+-- atual em caso de perda, não navegar por versões antigas.
+create table if not exists backups (
+    customer_id uuid primary key references customers(id) on delete cascade,
+    dados jsonb not null,
+    atualizado_em timestamptz not null default now()
+);
+
+-- Atualizações agendadas do sistema: você sobe um pacote (.zip com os arquivos
+-- novos) e define uma data. No dia marcado, o programa local de cada loja baixa
+-- e substitui os arquivos sozinho (sem reiniciar o processo — só avisa pra
+-- reabrir). O pacote fica em bytea porque é só um punhado de arquivos de código,
+-- não tem porque usar um serviço de storage separado pra isso.
+create table if not exists atualizacoes (
+    id uuid primary key default gen_random_uuid(),
+    versao text not null,
+    descricao text,
+    data_agendada date not null,
+    pacote_zip bytea not null,
+    criado_em timestamptz not null default now()
+);
+
+-- Status de aplicação da atualização, por loja — pra você ver no painel quem já
+-- atualizou, quem está atualizando agora e quem deu erro.
+create table if not exists atualizacoes_status (
+    customer_id uuid not null references customers(id) on delete cascade,
+    atualizacao_id uuid not null references atualizacoes(id) on delete cascade,
+    status text not null default 'pendente',  -- pendente, atualizando, concluida, erro
+    mensagem_erro text,
+    atualizado_em timestamptz not null default now(),
+    primary key (customer_id, atualizacao_id)
+);
