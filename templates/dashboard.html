@@ -46,6 +46,10 @@
   button.secondary { background: var(--danger-light); color: #991b1b; }
   .muted { color: var(--text-dim); font-size: .8rem; }
   .empty { text-align: center; padding: 60px 20px; color: var(--text-dim); }
+  .config-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 28px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .config-card h3 { font-size: .95rem; margin-bottom: 4px; }
+  .qr-preview { width: 90px; height: 90px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
+  .config-card form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -58,6 +62,18 @@
     <div class="stat-card"><div class="stat-value">{{ clientes|length }}</div><div class="stat-label">Clientes cadastrados</div></div>
     <div class="stat-card"><div class="stat-value">{{ total_online }}</div><div class="stat-label">Online agora</div></div>
     <div class="stat-card"><div class="stat-value">{{ clientes|selectattr('licenca_ativa')|list|length }}</div><div class="stat-label">Com licença ativa</div></div>
+  </div>
+
+  <div class="config-card">
+    {% if qrcode_pix %}<img src="{{ qrcode_pix }}" class="qr-preview" alt="QR Code Pix atual">{% endif %}
+    <div>
+      <h3><i class="fas fa-qrcode"></i> QR Code Pix para cobrança de licença</h3>
+      <div class="muted">Mostrado pro cliente no cadastro/renovação da licença, no programa local dele.</div>
+      <form method="post" action="/configuracoes/qrcode-pix" enctype="multipart/form-data" style="margin-top:8px;">
+        <input type="file" name="imagem" accept=".png,.jpg,.jpeg,.webp" required>
+        <button type="submit"><i class="fas fa-upload"></i> Salvar QR Code</button>
+      </form>
+    </div>
   </div>
 
   {% if clientes %}
