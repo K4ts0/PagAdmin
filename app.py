@@ -18,9 +18,11 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 from zoneinfo import ZoneInfo
 
+import json
 import psycopg
 import psycopg.rows
-from flask import Flask, request, jsonify, session, redirect, url_for, render_template
+from psycopg.types.json import Jsonb
+from flask import Flask, request, jsonify, session, redirect, url_for, render_template, Response
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # O banco guarda tudo em UTC (padrão, e evita ambiguidade com clientes em fusos
@@ -75,8 +77,26 @@ def _ensure_portal_config_table():
         conn.close()
 
 
+def _ensure_backups_table():
+    """Self-heal: cria a tabela backups se ainda não existir."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS backups (
+                    customer_id uuid primary key references customers(id) on delete cascade,
+                    dados jsonb not null,
+                    atualizado_em timestamptz not null default now()
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 try:
     _ensure_portal_config_table()
+    _ensure_backups_table()
 except Exception:
     pass
 
@@ -158,7 +178,8 @@ def dashboard():
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT c.*,
-                       l.plano, l.expira_em, l.status as licenca_status
+                       l.plano, l.expira_em, l.status as licenca_status,
+                       b.atualizado_em as backup_em
                 FROM customers c
                 LEFT JOIN LATERAL (
                     SELECT * FROM licenses
@@ -166,6 +187,7 @@ def dashboard():
                     ORDER BY (status = 'ATIVA' AND expira_em > %s) DESC, expira_em DESC
                     LIMIT 1
                 ) l ON true
+                LEFT JOIN backups b ON b.customer_id = c.id
                 ORDER BY c.criado_em DESC
             """, (agora(),))
             clientes = cur.fetchall()
@@ -187,6 +209,8 @@ def dashboard():
         last_seen = d.get("last_seen_at")
         d["online"] = bool(last_seen and last_seen > limite_online)
         d["last_seen_at"] = last_seen.astimezone(FUSO_EXIBICAO) if last_seen else None
+        backup_em = d.get("backup_em")
+        d["backup_em"] = backup_em.astimezone(FUSO_EXIBICAO) if backup_em else None
         resultado.append(d)
 
     total_online = sum(1 for c in resultado if c["online"])
@@ -309,6 +333,35 @@ def cancelar_licenca(customer_id):
     return redirect(url_for("dashboard"))
 
 
+@app.route("/clientes/<customer_id>/backup/download")
+@login_requerido
+def baixar_backup_cliente(customer_id):
+    """Baixa o backup mais recente de um cliente como arquivo .json — pra você
+    poder enviar manualmente pro cliente restaurar no módulo de backup dele,
+    caso ele precise de ajuda ou não consiga buscar o backup automaticamente."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT nome FROM customers WHERE id = %s", (customer_id,))
+            cliente = cur.fetchone()
+            if not cliente:
+                return ("Cliente não encontrado", 404)
+            cur.execute("SELECT dados FROM backups WHERE customer_id = %s", (customer_id,))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        return ("Este cliente ainda não tem nenhum backup.", 404)
+
+    nome_seguro = "".join(c if c.isalnum() else "_" for c in cliente["nome"])[:40]
+    corpo = json.dumps(row["dados"], ensure_ascii=False, indent=2).encode("utf-8")
+    return Response(
+        corpo, mimetype="application/json",
+        headers={"Content-Disposition": f'attachment; filename="backup_{nome_seguro}.json"'}
+    )
+
+
 # ============================================================
 # API PÚBLICA — chamada pelo programa local de cada cliente
 # ============================================================
@@ -404,6 +457,55 @@ def api_checkin():
             "status": licenca["status"],
         }
     })
+
+
+@app.route("/api/backup", methods=["POST", "GET"])
+def api_backup():
+    """Recebe (POST) ou devolve (GET) o backup mais recente dos dados de
+    negócio de uma loja, identificada pelo install_id. Guarda só o backup mais
+    recente por loja (upsert), não um histórico."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        install_id = (data.get("install_id") or "").strip()
+        dados = data.get("dados")
+        if not install_id or dados is None:
+            return jsonify({"error": "install_id e dados são obrigatórios"}), 400
+
+        conn = get_db()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM customers WHERE install_id = %s", (install_id,))
+                cliente = cur.fetchone()
+                if not cliente:
+                    return jsonify({"error": "install_id não encontrado"}), 404
+                cur.execute("""
+                    INSERT INTO backups (customer_id, dados, atualizado_em)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (customer_id) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = EXCLUDED.atualizado_em
+                """, (cliente["id"], Jsonb(dados), agora()))
+            conn.commit()
+        finally:
+            conn.close()
+        return jsonify({"success": True}), 201
+
+    # GET
+    install_id = (request.args.get("install_id") or "").strip()
+    if not install_id:
+        return jsonify({"error": "install_id é obrigatório"}), 400
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT b.dados, b.atualizado_em FROM backups b
+                JOIN customers c ON c.id = b.customer_id
+                WHERE c.install_id = %s
+            """, (install_id,))
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"error": "Nenhum backup encontrado"}), 404
+    return jsonify({"dados": row["dados"], "atualizado_em": row["atualizado_em"].isoformat()})
 
 
 if __name__ == "__main__":
