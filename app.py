@@ -94,9 +94,41 @@ def _ensure_backups_table():
         conn.close()
 
 
+def _ensure_atualizacoes_tables():
+    """Self-heal: cria as tabelas do sistema de atualização agendada se ainda
+    não existirem."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS atualizacoes (
+                    id uuid primary key default gen_random_uuid(),
+                    versao text not null,
+                    descricao text,
+                    data_agendada date not null,
+                    pacote_zip bytea not null,
+                    criado_em timestamptz not null default now()
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS atualizacoes_status (
+                    customer_id uuid not null references customers(id) on delete cascade,
+                    atualizacao_id uuid not null references atualizacoes(id) on delete cascade,
+                    status text not null default 'pendente',
+                    mensagem_erro text,
+                    atualizado_em timestamptz not null default now(),
+                    primary key (customer_id, atualizacao_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 try:
     _ensure_portal_config_table()
     _ensure_backups_table()
+    _ensure_atualizacoes_tables()
 except Exception:
     pass
 
@@ -224,9 +256,42 @@ def dashboard():
         conn2.close()
     qrcode_pix = row["valor"] if row else None
 
+    atualizacao_atual, status_atualizacao = _buscar_atualizacao_atual_e_status()
+
     return render_template("dashboard.html", clientes=resultado, total_online=total_online,
                             planos=PLANOS_DIAS, admin_usuario=session.get("admin_usuario"),
-                            qrcode_pix=qrcode_pix)
+                            qrcode_pix=qrcode_pix,
+                            atualizacao_atual=atualizacao_atual, status_atualizacao=status_atualizacao)
+
+
+def _buscar_atualizacao_atual_e_status():
+    """A 'atualização atual' é sempre a mais recente cadastrada (cada nova
+    substitui a anterior como referência ativa; as antigas ficam só de
+    histórico)."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, versao, descricao, data_agendada, criado_em
+                FROM atualizacoes ORDER BY criado_em DESC LIMIT 1
+            """)
+            atual = cur.fetchone()
+            status = []
+            if atual:
+                cur.execute("""
+                    SELECT c.nome, s.status, s.mensagem_erro, s.atualizado_em
+                    FROM atualizacoes_status s
+                    JOIN customers c ON c.id = s.customer_id
+                    WHERE s.atualizacao_id = %s
+                    ORDER BY s.atualizado_em DESC
+                """, (atual["id"],))
+                status = cur.fetchall()
+    finally:
+        conn.close()
+    if atual:
+        for s in status:
+            s["atualizado_em"] = s["atualizado_em"].astimezone(FUSO_EXIBICAO)
+    return atual, status
 
 
 @app.route("/configuracoes/qrcode-pix", methods=["POST"])
@@ -257,6 +322,40 @@ def salvar_qrcode_pix():
                 INSERT INTO portal_config (chave, valor) VALUES ('qrcode_pix', %s)
                 ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor
             """, (data_uri,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/atualizacoes/agendar", methods=["POST"])
+@login_requerido
+def agendar_atualizacao():
+    """Cadastra uma nova atualização agendada: versão, changelog e a data em
+    que ela deve ser aplicada em todas as lojas, junto com o pacote (.zip) com
+    os arquivos novos do sistema local."""
+    versao = (request.form.get("versao") or "").strip()
+    descricao = (request.form.get("descricao") or "").strip()
+    data_agendada = (request.form.get("data_agendada") or "").strip()
+    arquivo = request.files.get("pacote")
+
+    if not versao or not data_agendada or not arquivo or arquivo.filename == "":
+        return redirect(url_for("dashboard", erro_att="campos"))
+    if not arquivo.filename.lower().endswith(".zip"):
+        return redirect(url_for("dashboard", erro_att="formato"))
+
+    conteudo = arquivo.read()
+    if len(conteudo) > 20 * 1024 * 1024:
+        return redirect(url_for("dashboard", erro_att="tamanho"))
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO atualizacoes (versao, descricao, data_agendada, pacote_zip)
+                VALUES (%s, %s, %s, %s)
+            """, (versao, descricao, data_agendada, conteudo))
         conn.commit()
     finally:
         conn.close()
@@ -506,6 +605,101 @@ def api_backup():
     if not row:
         return jsonify({"error": "Nenhum backup encontrado"}), 404
     return jsonify({"dados": row["dados"], "atualizado_em": row["atualizado_em"].isoformat()})
+
+
+@app.route("/api/atualizacao", methods=["GET"])
+def api_atualizacao():
+    """Pública — o programa local consulta pra saber se há uma atualização
+    agendada, mostrar o aviso da data e, quando o dia chegar, disparar o
+    download do pacote."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, versao, descricao, data_agendada
+                FROM atualizacoes ORDER BY criado_em DESC LIMIT 1
+            """)
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"disponivel": False})
+    return jsonify({
+        "disponivel": True,
+        "atualizacao_id": str(row["id"]),
+        "versao": row["versao"],
+        "descricao": row["descricao"],
+        "data_agendada": row["data_agendada"].isoformat(),
+    })
+
+
+@app.route("/api/atualizacao/pacote", methods=["GET"])
+def api_atualizacao_pacote():
+    """Pública — baixa o .zip da atualização mais recente. Marca o status desta
+    loja como 'atualizando' no mesmo passo (é chamado bem no início do processo
+    de atualização do programa local)."""
+    install_id = (request.args.get("install_id") or "").strip()
+    if not install_id:
+        return jsonify({"error": "install_id é obrigatório"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM customers WHERE install_id = %s", (install_id,))
+            cliente = cur.fetchone()
+            if not cliente:
+                return jsonify({"error": "install_id não encontrado"}), 404
+
+            cur.execute("""
+                SELECT id, pacote_zip FROM atualizacoes ORDER BY criado_em DESC LIMIT 1
+            """)
+            atualizacao = cur.fetchone()
+            if not atualizacao:
+                return jsonify({"error": "Nenhuma atualização disponível"}), 404
+
+            cur.execute("""
+                INSERT INTO atualizacoes_status (customer_id, atualizacao_id, status, atualizado_em)
+                VALUES (%s, %s, 'atualizando', %s)
+                ON CONFLICT (customer_id, atualizacao_id)
+                DO UPDATE SET status = 'atualizando', mensagem_erro = NULL, atualizado_em = EXCLUDED.atualizado_em
+            """, (cliente["id"], atualizacao["id"], agora()))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return Response(bytes(atualizacao["pacote_zip"]), mimetype="application/zip")
+
+
+@app.route("/api/atualizacao/status", methods=["POST"])
+def api_atualizacao_status():
+    """Pública — o programa local reporta o resultado (concluída ou erro) depois
+    de tentar aplicar a atualização, pra você acompanhar pelo painel."""
+    data = request.get_json(silent=True) or {}
+    install_id = (data.get("install_id") or "").strip()
+    atualizacao_id = (data.get("atualizacao_id") or "").strip()
+    status = (data.get("status") or "").strip()
+    mensagem_erro = data.get("mensagem_erro")
+
+    if not install_id or not atualizacao_id or status not in ("concluida", "erro"):
+        return jsonify({"error": "Dados inválidos"}), 400
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM customers WHERE install_id = %s", (install_id,))
+            cliente = cur.fetchone()
+            if not cliente:
+                return jsonify({"error": "install_id não encontrado"}), 404
+            cur.execute("""
+                INSERT INTO atualizacoes_status (customer_id, atualizacao_id, status, mensagem_erro, atualizado_em)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (customer_id, atualizacao_id)
+                DO UPDATE SET status = EXCLUDED.status, mensagem_erro = EXCLUDED.mensagem_erro, atualizado_em = EXCLUDED.atualizado_em
+            """, (cliente["id"], atualizacao_id, status, mensagem_erro, agora()))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"success": True})
 
 
 if __name__ == "__main__":
