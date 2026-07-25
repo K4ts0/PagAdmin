@@ -63,6 +63,24 @@ def agora():
     return datetime.now(timezone.utc)
 
 
+def _ensure_portal_config_table():
+    """Self-heal: cria a tabela portal_config se ainda não existir, pra quem já
+    tinha o banco criado antes dela existir não precisar rodar schema.sql de novo."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("CREATE TABLE IF NOT EXISTS portal_config (chave text primary key, valor text)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+try:
+    _ensure_portal_config_table()
+except Exception:
+    pass
+
+
 # ============================================================
 # AUTENTICAÇÃO DO PAINEL (só você acessa — usuário + senha + pergunta de segurança)
 # ============================================================
@@ -172,8 +190,68 @@ def dashboard():
         resultado.append(d)
 
     total_online = sum(1 for c in resultado if c["online"])
+
+    conn2 = get_db()
+    try:
+        with conn2.cursor() as cur:
+            cur.execute("SELECT valor FROM portal_config WHERE chave = 'qrcode_pix'")
+            row = cur.fetchone()
+    finally:
+        conn2.close()
+    qrcode_pix = row["valor"] if row else None
+
     return render_template("dashboard.html", clientes=resultado, total_online=total_online,
-                            planos=PLANOS_DIAS, admin_usuario=session.get("admin_usuario"))
+                            planos=PLANOS_DIAS, admin_usuario=session.get("admin_usuario"),
+                            qrcode_pix=qrcode_pix)
+
+
+@app.route("/configuracoes/qrcode-pix", methods=["POST"])
+@login_requerido
+def salvar_qrcode_pix():
+    """Recebe a imagem do QR Code Pix (upload) e guarda como data URI no banco —
+    é assim que o dono do negócio recebe pagamento da licença dos clientes."""
+    file = request.files.get("imagem")
+    if not file or file.filename == "":
+        return redirect(url_for("dashboard"))
+
+    ext = (file.filename.rsplit(".", 1)[-1] or "").lower()
+    if ext not in ("png", "jpg", "jpeg", "webp"):
+        return redirect(url_for("dashboard", erro_qr="formato"))
+
+    conteudo = file.read()
+    if len(conteudo) > 2 * 1024 * 1024:
+        return redirect(url_for("dashboard", erro_qr="tamanho"))
+
+    import base64
+    mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}"
+    data_uri = f"data:{mime};base64,{base64.b64encode(conteudo).decode('ascii')}"
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO portal_config (chave, valor) VALUES ('qrcode_pix', %s)
+                ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor
+            """, (data_uri,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return redirect(url_for("dashboard"))
+
+
+@app.route("/api/qrcode-pix", methods=["GET"])
+def api_qrcode_pix():
+    """Rota pública — o programa local de cada loja consulta isso pra mostrar o
+    QR Code de pagamento da licença na tela de cadastro/renovação."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT valor FROM portal_config WHERE chave = 'qrcode_pix'")
+            row = cur.fetchone()
+    finally:
+        conn.close()
+    return jsonify({"qrcode_pix": row["valor"] if row else None})
 
 
 @app.route("/clientes/<customer_id>/renovar", methods=["POST"])
