@@ -63,15 +63,15 @@ create table if not exists backups (
 );
 
 -- Atualizações agendadas do sistema: você sobe um pacote (.zip com os arquivos
--- novos) e define uma data. No dia marcado, o programa local de cada loja baixa
--- e substitui os arquivos sozinho (sem reiniciar o processo — só avisa pra
--- reabrir). O pacote fica em bytea porque é só um punhado de arquivos de código,
--- não tem porque usar um serviço de storage separado pra isso.
+-- novos) e define uma data E HORA exatas. Nesse momento, o programa local de
+-- cada loja baixa e substitui os arquivos sozinho (sem reiniciar o processo —
+-- só avisa pra reabrir). O pacote fica em bytea porque é só um punhado de
+-- arquivos de código, não tem porque usar um serviço de storage separado.
 create table if not exists atualizacoes (
     id uuid primary key default gen_random_uuid(),
     versao text not null,
     descricao text,
-    data_agendada date not null,
+    data_agendada timestamptz not null,
     pacote_zip bytea not null,
     criado_em timestamptz not null default now()
 );
@@ -86,4 +86,3 @@ create table if not exists atualizacoes_status (
     atualizado_em timestamptz not null default now(),
     primary key (customer_id, atualizacao_id)
 );
-
