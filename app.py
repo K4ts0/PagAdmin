@@ -105,7 +105,7 @@ def _ensure_atualizacoes_tables():
                     id uuid primary key default gen_random_uuid(),
                     versao text not null,
                     descricao text,
-                    data_agendada date not null,
+                    data_agendada timestamptz not null,
                     pacote_zip bytea not null,
                     criado_em timestamptz not null default now()
                 )
@@ -125,10 +125,31 @@ def _ensure_atualizacoes_tables():
         conn.close()
 
 
+def _migrar_data_agendada_para_timestamp():
+    """Instalações antigas tinham atualizacoes.data_agendada como DATE (só o
+    dia, sem hora) — o agendamento agora precisa do horário exato. Roda numa
+    transação própria e isolada: se o ALTER falhar por qualquer motivo (ex:
+    tabela ainda não existe), o rollback impede que a conexão fique numa
+    transação abortada e derrube o restante do self-heal."""
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                ALTER TABLE atualizacoes
+                ALTER COLUMN data_agendada TYPE timestamptz USING data_agendada::timestamptz
+            """)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+    finally:
+        conn.close()
+
+
 try:
     _ensure_portal_config_table()
     _ensure_backups_table()
     _ensure_atualizacoes_tables()
+    _migrar_data_agendada_para_timestamp()
 except Exception:
     pass
 
@@ -289,6 +310,7 @@ def _buscar_atualizacao_atual_e_status():
     finally:
         conn.close()
     if atual:
+        atual["data_agendada"] = atual["data_agendada"].astimezone(FUSO_EXIBICAO)
         for s in status:
             s["atualizado_em"] = s["atualizado_em"].astimezone(FUSO_EXIBICAO)
     return atual, status
@@ -337,13 +359,21 @@ def agendar_atualizacao():
     os arquivos novos do sistema local."""
     versao = (request.form.get("versao") or "").strip()
     descricao = (request.form.get("descricao") or "").strip()
-    data_agendada = (request.form.get("data_agendada") or "").strip()
+    data_agendada_str = (request.form.get("data_agendada") or "").strip()
     arquivo = request.files.get("pacote")
 
-    if not versao or not data_agendada or not arquivo or arquivo.filename == "":
+    if not versao or not data_agendada_str or not arquivo or arquivo.filename == "":
         return redirect(url_for("dashboard", erro_att="campos"))
     if not arquivo.filename.lower().endswith(".zip"):
         return redirect(url_for("dashboard", erro_att="formato"))
+
+    # O campo é um <input type="datetime-local">, sem fuso — assume-se que é o
+    # horário local de quem está agendando (América/São Paulo), e converte pra
+    # UTC antes de gravar (banco guarda tudo em UTC).
+    try:
+        data_agendada = datetime.strptime(data_agendada_str, "%Y-%m-%dT%H:%M").replace(tzinfo=FUSO_EXIBICAO)
+    except ValueError:
+        return redirect(url_for("dashboard", erro_att="data"))
 
     conteudo = arquivo.read()
     if len(conteudo) > 20 * 1024 * 1024:
@@ -704,4 +734,3 @@ def api_atualizacao_status():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5001)))
-  
