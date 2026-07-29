@@ -80,7 +80,7 @@
     <h3><i class="fas fa-rotate"></i> Atualização do sistema</h3>
     {% if atualizacao_atual %}
       <div class="muted" style="margin:6px 0 12px;">
-        Atual: <strong>v{{ atualizacao_atual.versao }}</strong> — agendada para {{ atualizacao_atual.data_agendada.strftime('%d/%m/%Y') }}
+        Atual: <strong>v{{ atualizacao_atual.versao }}</strong> — agendada para {{ atualizacao_atual.data_agendada.strftime('%d/%m/%Y às %H:%M') }}
         {% if atualizacao_atual.descricao %}<br>{{ atualizacao_atual.descricao }}{% endif %}
       </div>
       {% if status_atualizacao %}
@@ -111,12 +111,13 @@
     <form method="post" action="/atualizacoes/agendar" enctype="multipart/form-data" class="actions" style="flex-wrap:wrap;">
       <input type="text" name="versao" placeholder="Versão (ex: 1.3.0)" required style="width:140px;">
       <input type="text" name="descricao" placeholder="O que mudou (opcional)" style="flex:1;min-width:200px;">
-      <input type="date" name="data_agendada" required>
+      <input type="datetime-local" name="data_agendada" required>
       <input type="file" name="pacote" accept=".zip" required>
       <button type="submit"><i class="fas fa-upload"></i> Agendar atualização</button>
     </form>
     <div class="muted" style="margin-top:8px;">
       O .zip deve conter só os arquivos de código atualizados (api_flask.py, templates/, static/) — nunca inclua estoque.db ou config.json.
+      O horário agendado é no fuso de São Paulo — a atualização só é aplicada na loja do cliente exatamente a partir desse dia e hora, mesmo que o computador dele esteja aberto antes.
     </div>
   </div>
 
@@ -186,4 +187,3 @@
 </main>
 </body>
 </html>
-
