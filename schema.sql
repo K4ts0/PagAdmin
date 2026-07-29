@@ -86,3 +86,4 @@ create table if not exists atualizacoes_status (
     atualizado_em timestamptz not null default now(),
     primary key (customer_id, atualizacao_id)
 );
+
