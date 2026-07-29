@@ -423,17 +423,12 @@ def renovar_licenca(customer_id):
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            # Se já existe licença ativa (não vencida), estende a partir do vencimento
-            # atual em vez de a partir de agora — assim o cliente não perde dias que
-            # ainda tinha ao renovar antes de vencer.
-            cur.execute("""
-                SELECT expira_em FROM licenses
-                WHERE customer_id = %s AND status = 'ATIVA' AND expira_em > %s
-                ORDER BY expira_em DESC LIMIT 1
-            """, (customer_id, agora()))
-            atual = cur.fetchone()
-            base = atual["expira_em"] if atual else agora()
-            nova_expiracao = base + timedelta(days=dias)
+            # Definir um plano sempre SUBSTITUI o vencimento por "agora + dias do
+            # plano", nunca soma em cima do que já existia — senão escolher
+            # "diária" (1 dia) numa licença que já tinha 3 dias restantes
+            # resultaria em 4 dias, o que não faz sentido pra quem está
+            # definindo o plano deliberadamente.
+            nova_expiracao = agora() + timedelta(days=dias)
 
             cur.execute("""
                 INSERT INTO licenses (customer_id, plano, dias_totais, expira_em, status, emitido_por)
@@ -522,12 +517,9 @@ def api_registrar():
                 RETURNING id
             """, (install_id, nome, email, cidade, bairro, telefone, agora(), request.remote_addr))
             customer_id = cur.fetchone()["id"]
-
-            expira_em = agora() + timedelta(days=DIAS_TRIAL)
-            cur.execute("""
-                INSERT INTO licenses (customer_id, plano, dias_totais, expira_em, status)
-                VALUES (%s, 'trial', %s, %s, 'ATIVA')
-            """, (customer_id, DIAS_TRIAL, expira_em))
+            # Sem trial automático: o cliente só usa o sistema depois de pagar.
+            # Nenhuma licença é criada aqui — fica sem licença ativa até o dono
+            # do negócio emitir uma manualmente (ex: após confirmar o pagamento).
         conn.commit()
     except psycopg.errors.UniqueViolation:
         conn.rollback()
@@ -537,8 +529,7 @@ def api_registrar():
 
     return jsonify({
         "install_id": install_id,
-        "licenca": {"ativa": True, "plano": "trial", "dias_restantes": DIAS_TRIAL,
-                    "expira_em": expira_em.isoformat()}
+        "licenca": {"ativa": False, "plano": None, "dias_restantes": None, "expira_em": None}
     }), 201
 
 
