@@ -1,0 +1,18 @@
+{% macro renovar(loja, planos, volta) %}
+<form method="post" action="/clientes/{{ loja.id }}/renovar" data-confirma="Emitir a licença de {{ loja.nome }}?">
+  <input type="hidden" name="volta" value="{{ volta }}">
+  <div class="campos">
+    <div><label for="p-{{ loja.id }}">Plano</label>
+      <select id="p-{{ loja.id }}" name="plano" data-personalizado="d-{{ loja.id }}">
+        {% for p in planos %}<option value="{{ p.chave }}"{% if loja.licenca and loja.licenca.plano == p.chave %} selected{% endif %}>{{ p.nome }}, {{ p.dias }} dia{{ '' if p.dias == 1 else 's' }}{% if p.preco is not none %} ({{ p.preco|reais }}){% endif %}</option>{% endfor %}
+        <option value="personalizado">Outra quantidade de dias</option>
+      </select></div>
+    <div id="d-{{ loja.id }}" hidden><label for="n-{{ loja.id }}">Dias</label><input type="number" id="n-{{ loja.id }}" name="dias" min="1" max="36500"></div>
+    {% if loja.dias %}<div><label for="m-{{ loja.id }}">Contar a partir de</label>
+      <select id="m-{{ loja.id }}" name="modo"><option value="somar">Vencimento atual (soma os {{ loja.dias }} dias)</option><option value="hoje">Hoje (substitui)</option></select></div>{% endif %}
+    <div><label for="o-{{ loja.id }}">Observação (opcional)</label><input id="o-{{ loja.id }}" name="observacao" maxlength="200" placeholder="Pix recebido em…"></div>
+  </div>
+  <div class="linha"><button>Emitir licença</button></div>
+</form>
+{% endmacro %}
+{% macro selo(loja) %}<span class="selo {{ loja.situacao }}">{% if loja.dias %}{{ loja.dias }} dia{{ '' if loja.dias == 1 else 's' }}{% elif loja.situacao == 'sem' %}Sem licença{% elif loja.licenca.status == 'CANCELADA' %}Cancelada{% else %}Vencida{% endif %}</span>{% endmacro %}

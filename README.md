@@ -87,7 +87,7 @@ check-in de licença aparecem aqui automaticamente.
 
 ## Rotas da API (usadas pelo programa local, não por humanos)
 
-- `POST /api/registrar` — cadastra um cliente novo, concede um trial de licença.
+- `POST /api/registrar` — cadastra um cliente novo, sem licença: ela só existe depois que você emite.
 - `POST /api/checkin` — o programa local chama periodicamente para renovar o
   status da licença e avisar "estou online".
 

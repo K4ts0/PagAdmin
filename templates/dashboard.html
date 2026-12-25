@@ -1,191 +1,87 @@
-<!DOCTYPE html>
-<html lang="pt-br">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Painel Administrativo — Clientes</title>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<style>
-  :root {
-    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0;
-    --text: #0f172a; --text-dim: #64748b;
-    --accent: #4361ee; --accent-light: #eef2ff;
-    --success: #10b981; --success-light: #d1fae5;
-    --danger: #ef4444; --danger-light: #fee2e2;
-    --warning: #f59e0b; --warning-light: #fef3c7;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); }
-  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 32px; display: flex; align-items: center; justify-content: space-between; }
-  .logo { display: flex; align-items: center; gap: 12px; font-weight: 700; }
-  .logo-icon { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), #3b82f6); display:flex; align-items:center; justify-content:center; color:#fff; }
-  .user-badge { font-size: .85rem; color: var(--text-dim); display:flex; align-items:center; gap:12px; }
-  .user-badge a { color: var(--danger); text-decoration: none; font-weight: 600; }
-  main { padding: 32px; max-width: 1200px; margin: 0 auto; }
-  .stats { display: flex; gap: 16px; margin-bottom: 28px; flex-wrap: wrap; }
-  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; min-width: 180px; }
-  .stat-value { font-size: 1.6rem; font-weight: 700; }
-  .stat-label { font-size: .8rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: .03em; }
-  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
-  th, td { padding: 14px 18px; text-align: left; font-size: .875rem; border-bottom: 1px solid var(--border); }
-  th { background: #f1f5f9; font-weight: 600; color: var(--text-dim); text-transform: uppercase; font-size: .7rem; letter-spacing: .04em; }
-  tr:last-child td { border-bottom: none; }
-  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: .75rem; font-weight: 600; }
-  .badge-online { background: var(--success-light); color: #065f46; }
-  .badge-offline { background: #f1f5f9; color: var(--text-dim); }
-  .badge-ativa { background: var(--success-light); color: #065f46; }
-  .badge-vencendo { background: var(--warning-light); color: #92400e; }
-  .badge-expirada { background: var(--danger-light); color: #991b1b; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; }
-  .dot-online { background: var(--success); box-shadow: 0 0 0 3px var(--success-light); }
-  .dot-offline { background: #cbd5e1; }
-  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  select, button { font-family: inherit; font-size: .8rem; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); }
-  button { background: var(--accent); color: #fff; border: none; cursor: pointer; font-weight: 600; }
-  button.secondary { background: var(--danger-light); color: #991b1b; }
-  .muted { color: var(--text-dim); font-size: .8rem; }
-  .empty { text-align: center; padding: 60px 20px; color: var(--text-dim); }
-  .config-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 28px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
-  .config-card h3 { font-size: .95rem; margin-bottom: 4px; }
-  .qr-preview { width: 90px; height: 90px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 8px; }
-  .config-card form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-</style>
-</head>
-<body>
-<header>
-  <div class="logo"><div class="logo-icon"><i class="fas fa-shield-halved"></i></div> Painel Administrativo</div>
-  <div class="user-badge"><i class="fas fa-user-circle"></i> {{ admin_usuario }} &nbsp;·&nbsp; <a href="/logout">Sair</a></div>
-</header>
-<main>
-  <div class="stats">
-    <div class="stat-card"><div class="stat-value">{{ clientes|length }}</div><div class="stat-label">Clientes cadastrados</div></div>
-    <div class="stat-card"><div class="stat-value">{{ total_online }}</div><div class="stat-label">Online agora</div></div>
-    <div class="stat-card"><div class="stat-value">{{ clientes|selectattr('licenca_ativa')|list|length }}</div><div class="stat-label">Com licença ativa</div></div>
+{% extends 'base.html' %}{% from '_renovar.html' import renovar, selo %}
+{% block titulo %}{{ {'lojas':'Lojas','planos':'Planos','atualizacoes':'Atualizações','cobranca':'Cobrança','seguranca':'Segurança'}[aba] }}{% endblock %}
+{% macro plano(p, ordem) %}
+<form class="papel" method="post" action="/planos/salvar">
+  <h2>{{ p.nome if p else 'Novo plano' }}</h2>{% if p %}<input type="hidden" name="chave" value="{{ p.chave }}">{% endif %}
+  {% set i = p.chave if p else 'novo' %}
+  <div class="campos">
+    <div><label for="nome-{{ i }}">Nome</label><input id="nome-{{ i }}" name="nome" maxlength="40" value="{{ p.nome if p }}" required></div>
+    <div><label for="dias-{{ i }}">Dias</label><input id="dias-{{ i }}" type="number" name="dias" min="1" max="36500" value="{{ p.dias if p }}" required></div>
+    <div><label for="preco-{{ i }}">Preço (R$)</label><input id="preco-{{ i }}" name="preco" inputmode="decimal" value="{{ ('%.2f'|format(p.preco)).replace('.', ',') if p and p.preco is not none }}" placeholder="0,00"></div>
+    <div><label for="ordem-{{ i }}">Ordem</label><input id="ordem-{{ i }}" type="number" name="ordem" value="{{ p.ordem if p else ordem }}"></div>
   </div>
-
-  <div class="config-card">
-    {% if qrcode_pix %}<img src="{{ qrcode_pix }}" class="qr-preview" alt="QR Code Pix atual">{% endif %}
-    <div>
-      <h3><i class="fas fa-qrcode"></i> QR Code Pix para cobrança de licença</h3>
-      <div class="muted">Mostrado pro cliente no cadastro/renovação da licença, no programa local dele.</div>
-      <form method="post" action="/configuracoes/qrcode-pix" enctype="multipart/form-data" style="margin-top:8px;">
-        <input type="file" name="imagem" accept=".png,.jpg,.jpeg,.webp" required>
-        <button type="submit"><i class="fas fa-upload"></i> Salvar QR Code</button>
-      </form>
-    </div>
+  <div class="linha">
+    <label class="marcar"><input type="checkbox" name="ativo" value="1"{% if not p or p.ativo %} checked{% endif %}> Disponível para emitir</label>
+    <label class="marcar"><input type="checkbox" name="visivel" value="1"{% if p and p.visivel %} checked{% endif %}> Visível para as lojas</label>
+    <button{% if p %} class="discreto"{% endif %}>{{ 'Salvar' if p else 'Criar plano' }}</button>
   </div>
+</form>{% endmacro %}
+{% block conteudo %}
+{% if aba == 'lojas' %}
+<div class="cabeca"><div><h1>Lojas</h1><p class="suave">{{ totais.online }} de {{ totais.lojas }} falaram com o portal nas últimas 7 horas.</p></div>
+  <form class="busca" method="get" role="search"><input type="search" name="q" value="{{ busca }}" aria-label="Buscar loja" placeholder="Nome, e-mail ou cidade"><button class="discreto">Buscar</button></form></div>
+<nav class="filtros" aria-label="Filtrar lojas">
+  <a href="/"{% if not filtro %} aria-current="true"{% endif %}><strong>{{ totais.lojas }}</strong>Todas</a>
+  {% for chave, nome in situacoes.items() %}<a href="/?situacao={{ chave }}"{% if filtro == chave %} aria-current="true"{% endif %}><strong>{{ totais[chave] }}</strong>{{ nome }}</a>{% endfor %}
+  <a href="/?situacao=backup"{% if filtro == 'backup' %} aria-current="true"{% endif %}><strong>{{ totais.backup }}</strong>Backup atrasado</a>
+</nav>
+<div class="rolagem">{% if lojas %}<table class="lojas">
+  <thead><tr><th>Loja</th><th>Licença</th><th>Último contato</th><th>Backup</th><th>Versão</th><th>Renovar</th></tr></thead>
+  <tbody>{% for l in lojas %}<tr>
+    <td><a href="/clientes/{{ l.id }}"><strong>{{ l.nome }}</strong></a><br><span class="suave pequeno">{{ l.cidade or 'Cidade não informada' }}{% if l.telefone %}, {{ l.telefone }}{% endif %}</span></td>
+    <td>{{ selo(l) }}{% if l.licenca %}<br><span class="suave pequeno">{{ 'até' if l.dias else 'desde' }} {{ l.licenca.expira_em|data }}</span>{% endif %}</td>
+    <td data-rotulo="Último contato">{{ l.last_seen_at|datahora }}</td>
+    <td data-rotulo="Backup">{% if l.backup_atrasado %}<span class="selo vencendo">{{ l.backup_em|data if l.backup_em else 'Nenhum' }}</span>{% else %}{{ l.backup_em|data }}{% endif %}</td>
+    <td data-rotulo="Versão" class="numero">{{ l.app_version or '—' }}</td>
+    <td><details><summary>Renovar</summary>{{ renovar(l, planos, 'lista') }}</details></td>
+  </tr>{% endfor %}</tbody></table>
+  {% else %}<p class="vazio">{{ 'Nenhuma loja com esse filtro.' if busca or filtro else 'Nenhuma loja cadastrada. Ela aparece aqui depois do primeiro cadastro no programa.' }}</p>{% endif %}</div>
 
-  <div class="config-card" style="flex-direction:column;align-items:stretch;">
-    <h3><i class="fas fa-rotate"></i> Atualização do sistema</h3>
-    {% if atualizacao_atual %}
-      <div class="muted" style="margin:6px 0 12px;">
-        Atual: <strong>v{{ atualizacao_atual.versao }}</strong> — agendada para {{ atualizacao_atual.data_agendada.strftime('%d/%m/%Y às %H:%M') }}
-        {% if atualizacao_atual.descricao %}<br>{{ atualizacao_atual.descricao }}{% endif %}
-      </div>
-      {% if status_atualizacao %}
-      <table style="margin-bottom:16px;">
-        <thead><tr><th>Cliente</th><th>Status</th><th>Atualizado em</th><th>Erro</th></tr></thead>
-        <tbody>
-          {% for s in status_atualizacao %}
-          <tr>
-            <td>{{ s.nome }}</td>
-            <td>
-              {% if s.status == 'concluida' %}<span class="badge badge-ativa">Concluída</span>
-              {% elif s.status == 'atualizando' %}<span class="badge badge-vencendo">Atualizando...</span>
-              {% elif s.status == 'erro' %}<span class="badge badge-expirada">Erro</span>
-              {% else %}<span class="badge badge-offline">Pendente</span>{% endif %}
-            </td>
-            <td class="muted">{{ s.atualizado_em.strftime('%d/%m/%Y %H:%M') }}</td>
-            <td class="muted">{{ s.mensagem_erro or '-' }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <div class="muted" style="margin-bottom:16px;">Nenhuma loja aplicou ainda.</div>
-      {% endif %}
-    {% else %}
-      <div class="muted" style="margin:6px 0 12px;">Nenhuma atualização agendada no momento.</div>
-    {% endif %}
-    <form method="post" action="/atualizacoes/agendar" enctype="multipart/form-data" class="actions" style="flex-wrap:wrap;">
-      <input type="text" name="versao" placeholder="Versão (ex: 1.3.0)" required style="width:140px;">
-      <input type="text" name="descricao" placeholder="O que mudou (opcional)" style="flex:1;min-width:200px;">
-      <input type="datetime-local" name="data_agendada" required>
-      <input type="file" name="pacote" accept=".zip" required>
-      <button type="submit"><i class="fas fa-upload"></i> Agendar atualização</button>
-    </form>
-    <div class="muted" style="margin-top:8px;">
-      O .zip deve conter só os arquivos de código atualizados (api_flask.py, templates/, static/) — nunca inclua estoque.db ou config.json.
-      O horário agendado é no fuso de São Paulo — a atualização só é aplicada na loja do cliente exatamente a partir desse dia e hora, mesmo que o computador dele esteja aberto antes.
-    </div>
-  </div>
+{% elif aba == 'planos' %}
+<div class="cabeca"><div><h1>Planos</h1><p class="suave">Plano marcado como visível aparece, com preço, na tela de renovação das lojas.</p></div></div>
+<div class="duas">{% for p in planos %}{{ plano(p, 0) }}{% endfor %}{{ plano(none, planos|length) }}</div>
 
-  {% if clientes %}
-  <table>
-    <thead>
-      <tr>
-        <th>Cliente</th><th>Contato</th><th>Cidade/Bairro</th><th>Status</th><th>Licença</th><th>Backup</th><th>Ações</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for c in clientes %}
-      <tr>
-        <td><strong>{{ c.nome }}</strong><div class="muted">{{ c.email }}</div></td>
-        <td>{{ c.telefone or '-' }}</td>
-        <td>{{ c.cidade or '-' }}{% if c.bairro %} — {{ c.bairro }}{% endif %}</td>
-        <td>
-          {% if c.online %}
-            <span class="badge badge-online"><span class="dot dot-online"></span> Online</span>
-          {% else %}
-            <span class="badge badge-offline"><span class="dot dot-offline"></span> Offline</span>
-          {% endif %}
-          <div class="muted">{% if c.last_seen_at %}último acesso: {{ c.last_seen_at.strftime('%d/%m/%Y %H:%M') }}{% else %}nunca acessou{% endif %}</div>
-        </td>
-        <td>
-          {% if c.licenca_ativa %}
-            {% if c.dias_restantes <= 3 %}
-              <span class="badge badge-vencendo"><i class="fas fa-triangle-exclamation"></i> {{ c.dias_restantes }} dia(s) restante(s)</span>
-            {% else %}
-              <span class="badge badge-ativa">{{ c.dias_restantes }} dias restantes</span>
-            {% endif %}
-          {% else %}
-            <span class="badge badge-expirada">Licença expirada</span>
-          {% endif %}
-          <div class="muted">plano: {{ c.plano or '-' }}</div>
-        </td>
-        <td>
-          {% if c.backup_em %}
-            <div class="muted">{{ c.backup_em.strftime('%d/%m/%Y %H:%M') }}</div>
-            <a href="/clientes/{{ c.id }}/backup/download"><button type="button"><i class="fas fa-download"></i> Baixar</button></a>
-          {% else %}
-            <div class="muted">Nenhum backup ainda</div>
-          {% endif %}
-        </td>
-        <td>
-          <form class="actions" method="post" action="/clientes/{{ c.id }}/renovar">
-            <select name="plano">
-              {% for nome_plano, dias in planos.items() %}
-              <option value="{{ nome_plano }}">{{ nome_plano }} ({{ dias }}d)</option>
-              {% endfor %}
-            </select>
-            <button type="submit"><i class="fas fa-rotate"></i> Renovar</button>
-          </form>
-          {% if c.licenca_ativa %}
-          <form method="post" action="/clientes/{{ c.id }}/cancelar" style="margin-top:6px;">
-            <button type="submit" class="secondary"><i class="fas fa-ban"></i> Cancelar licença</button>
-          </form>
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <div class="empty"><i class="fas fa-inbox" style="font-size:2rem;"></i><p style="margin-top:12px;">Nenhum cliente cadastrado ainda.</p></div>
-  {% endif %}
-</main>
-</body>
-</html>
+{% elif aba == 'atualizacoes' %}
+<div class="cabeca"><div><h1>Atualizações</h1><p class="suave">Teste primeiro numa loja piloto; depois libere para todas.</p></div></div>
+<form class="papel" method="post" action="/atualizacoes/agendar" enctype="multipart/form-data" data-confirma="Agendar esta atualização?">
+  <h2>Enviar versão nova</h2><p class="suave pequeno">O portal confere o .zip e recusa banco, configurações, logo, Pix e código com erro. O horário é o de São Paulo.</p>
+  <div class="campos">
+    <div><label for="pacote">Pacote (.zip)</label><input id="pacote" type="file" name="pacote" accept=".zip" required></div>
+    <div><label for="quando">Aplicar a partir de</label><input id="quando" type="datetime-local" name="data_agendada" required></div>
+    <div><label for="piloto">Para quem</label><select id="piloto" name="piloto"><option value="">Todas as lojas</option>{% for l in lojas %}<option value="{{ l.id }}">Só {{ l.nome }} (piloto)</option>{% endfor %}</select></div>
+    <div class="largo"><label for="desc">O que mudou</label><input id="desc" name="descricao" maxlength="300"></div>
+  </div><div class="linha"><button>Agendar</button></div>
+</form>
+{% for a in atualizacoes %}<section class="papel">
+  <div class="cabeca"><div><h2>{{ a.versao }}</h2><p class="suave pequeno">{{ a.descricao or 'Sem descrição' }}</p></div>
+    <span class="selo {{ ('atualizando' if a.piloto_id else 'concluida') if a.ativa else '' }}">{{ ('Só ' ~ (a.piloto_nome or 'loja excluída') if a.piloto_id else 'Ativa para todas') if a.ativa else 'Inativa' }}</span></div>
+  <p class="pequeno">Agendada para {{ a.data_agendada|datahora }}</p>
+  {% if a.ativa and not a.sha256 %}<p class="aviso atencao">Este pacote foi enviado antes da conferência automática e leva o logo e o QR Code Pix de outra loja. Cancele-o.</p>{% endif %}
+  {% if status.get(a.id) %}<div class="rolagem"><table><thead><tr><th>Loja</th><th>Situação</th><th>Quando</th><th>Erro</th></tr></thead><tbody>
+    {% for s in status[a.id] %}<tr><td>{{ s.nome }}</td><td><span class="selo {{ s.status }}">{{ {'concluida':'Concluída','erro':'Erro','atualizando':'Baixando'}.get(s.status, 'Pendente') }}</span></td><td class="numero">{{ s.atualizado_em|datahora }}</td><td>{{ s.mensagem_erro or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="suave pequeno">Nenhuma loja baixou.</p>{% endif %}
+  {% if a.ativa %}<div class="linha">
+    {% if a.piloto_id %}<form method="post" action="/atualizacoes/{{ a.id }}/liberar" data-confirma="Liberar a versão {{ a.versao }} para todas as lojas?"><button>Liberar para todas</button></form>{% endif %}
+    <form method="post" action="/atualizacoes/{{ a.id }}/cancelar" data-confirma="Cancelar a versão {{ a.versao }}? Quem já atualizou continua com ela."><button class="perigo">Cancelar</button></form></div>{% endif %}
+</section>{% else %}<p class="vazio papel">Nenhuma versão enviada.</p>{% endfor %}
 
+{% elif aba == 'cobranca' %}
+<div class="cabeca"><div><h1>Cobrança</h1><p class="suave">O QR Code aparece no cadastro e na renovação de todas as lojas.</p></div></div>
+<div class="papel"><h2>QR Code Pix</h2><p class="suave pequeno">PNG, JPG ou WEBP de até 2 MB.</p>
+  {% if qrcode_pix %}<img class="qr" src="{{ qrcode_pix }}" alt="QR Code Pix atual">{% else %}<p>Nenhum QR Code salvo.</p>{% endif %}
+  <form class="linha" method="post" action="/configuracoes/qrcode-pix" enctype="multipart/form-data" data-confirma="Trocar o QR Code que todas as lojas usam para pagar você?">
+    <input type="file" name="imagem" accept=".png,.jpg,.jpeg,.webp" aria-label="Imagem do QR Code" required><button>Salvar QR Code</button></form></div>
 
+{% else %}
+<div class="cabeca"><div><h1>Segurança</h1><p class="suave">Sua senha e tudo o que aconteceu no portal.</p></div></div>
+<form class="papel" method="post" action="/seguranca/senha"><h2>Trocar senha</h2><p class="suave pequeno">Mínimo de 12 caracteres. As outras sessões abertas são encerradas.</p>
+  <div class="campos">
+    <div><label for="s1">Senha atual</label><input id="s1" type="password" name="senha_atual" autocomplete="current-password" required></div>
+    <div><label for="s2">Senha nova</label><input id="s2" type="password" name="senha_nova" autocomplete="new-password" minlength="12" required></div>
+    <div><label for="s3">Repita a senha nova</label><input id="s3" type="password" name="senha_confirma" autocomplete="new-password" minlength="12" required></div>
+  </div><div class="linha"><button>Trocar senha</button></div></form>
+<div class="rolagem"><table><thead><tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Detalhe</th><th>IP</th></tr></thead><tbody>
+  {% for a in auditoria %}<tr><td class="numero">{{ a.em|datahora }}</td><td>{{ a.usuario or '—' }}</td><td>{{ a.acao|replace('_', ' ')|capitalize }}</td><td>{{ a.detalhe or '—' }}</td><td class="numero">{{ a.ip }}</td></tr>
+  {% else %}<tr><td colspan="5" class="vazio">Nada registrado ainda.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% endblock %}

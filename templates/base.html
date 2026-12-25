@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block titulo %}Portal{% endblock %} — UNISYSTEM</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='painel.css') }}">
+</head>
+<body>
+{% if session.get('admin_id') %}
+<header class="topo"><div class="topo-dentro">
+  <a class="marca" href="/">UNISYSTEM Portal</a>
+  <nav class="abas" aria-label="Seções">
+    {% for chave, nome in [('lojas','Lojas'),('planos','Planos'),('atualizacoes','Atualizações'),('cobranca','Cobrança'),('seguranca','Segurança')] %}
+    <a href="/?aba={{ chave }}"{% if aba == chave %} aria-current="page"{% endif %}>{{ nome }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="/logout"><button class="discreto">Sair</button></form>
+</div></header>
+<main>
+  {% for tipo, msg in get_flashed_messages(with_categories=true) %}<p class="aviso {{ tipo }}" role="status">{{ msg }}</p>{% endfor %}
+  {% block conteudo %}{% endblock %}
+</main>
+{% else %}{% block fora %}{% endblock %}{% endif %}
+<script src="{{ url_for('static', filename='painel.js') }}" defer></script>
+</body>
+</html>

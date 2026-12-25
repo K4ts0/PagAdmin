@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% from '_renovar.html' import renovar, selo %}
+{% block titulo %}{{ loja.nome }}{% endblock %}
+{% block conteudo %}
+<div class="cabeca"><div><p class="pequeno"><a href="/">Todas as lojas</a></p><h1>{{ loja.nome }}</h1><p class="suave">Último contato: {{ loja.last_seen_at|datahora }}. Versão {{ loja.app_version or 'desconhecida' }}.</p></div>{{ selo(loja) }}</div>
+<div class="papel"><h2>Emitir licença</h2><p class="suave pequeno">{% if loja.dias %}A atual vale até {{ loja.licenca.expira_em|data }}.{% else %}A loja está bloqueada até receber uma licença.{% endif %}</p>{{ renovar(loja, planos, 'loja') }}
+  {% if loja.dias %}<form class="linha" method="post" action="/clientes/{{ loja.id }}/cancelar" data-confirma="Cancelar a licença de {{ loja.nome }}? A loja fica bloqueada no próximo contato."><input type="hidden" name="volta" value="loja"><button class="perigo">Cancelar licença</button></form>{% endif %}</div>
+<div class="duas">
+  <form class="papel" method="post" action="/clientes/{{ loja.id }}/editar"><h2>Dados da loja</h2><div class="campos">
+    {% for campo, rotulo in [('nome','Nome'),('email','E-mail'),('telefone','Telefone'),('cidade','Cidade'),('bairro','Bairro')] %}<div class="largo"><label for="f-{{ campo }}">{{ rotulo }}</label><input id="f-{{ campo }}" name="{{ campo }}" value="{{ loja[campo] or '' }}" maxlength="120"{% if campo in ('nome','email') %} required{% endif %}></div>{% endfor %}
+    </div><div class="linha"><button class="discreto">Salvar dados</button></div></form>
+  <div class="papel"><h2>Backups</h2><p class="suave pequeno">Envie o arquivo à loja para ela restaurar em Backup.</p>
+    {% if loja.backup_em %}<table><tbody>
+      <tr><td class="numero">{{ loja.backup_em|datahora }}</td><td><a href="/clientes/{{ loja.id }}/backup/download">Baixar o mais recente</a></td></tr>
+      {% for b in historico %}<tr><td class="numero">{{ b.criado_em|datahora }}</td><td><a href="/clientes/{{ loja.id }}/backup/download?versao={{ b.id }}">Baixar</a></td></tr>{% endfor %}</tbody></table>
+    {% else %}<p>Nenhum backup recebido.</p>{% endif %}</div>
+</div>
+<h2>Histórico de licenças</h2>
+<div class="rolagem"><table><thead><tr><th>Emitida</th><th>Plano</th><th>Dias</th><th>Vence</th><th>Situação</th><th>Observação</th></tr></thead><tbody>
+  {% for l in licencas %}<tr><td class="numero">{{ l.criado_em|datahora }}</td><td>{{ l.plano|capitalize }}</td><td class="numero">{{ l.dias_totais }}</td><td class="numero">{{ l.expira_em|data }}</td><td>{{ l.status|capitalize }}</td><td>{{ l.observacao or '—' }}</td></tr>
+  {% else %}<tr><td colspan="6" class="vazio">Nenhuma licença emitida.</td></tr>{% endfor %}</tbody></table></div>
+<details class="papel"><summary>Excluir esta loja</summary>
+  <form method="post" action="/clientes/{{ loja.id }}/excluir" data-confirma="Excluir {{ loja.nome }} de vez, com licenças e backups?"><p>Apaga a loja, as licenças e os backups dela. Não dá para desfazer.</p>
+  <div class="campos"><div><label for="conf">Digite o nome da loja para confirmar</label><input id="conf" name="confirma" autocomplete="off" required></div></div><div class="linha"><button class="perigo">Excluir loja</button></div></form></details>
+{% endblock %}

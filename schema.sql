@@ -97,3 +97,35 @@ alter table portal_config enable row level security;
 alter table backups enable row level security;
 alter table atualizacoes enable row level security;
 alter table atualizacoes_status enable row level security;
+
+-- Revisão de 25/12/2026. O portal cria tudo isto sozinho ao iniciar (banco.py);
+-- fica aqui para quem montar um banco novo à mão.
+alter table atualizacoes add column if not exists ativa boolean not null default true;
+alter table atualizacoes add column if not exists piloto_id uuid;
+alter table atualizacoes add column if not exists sha256 text;
+
+create table if not exists planos (
+    chave text primary key, nome text not null, dias integer not null, preco numeric(10,2),
+    ativo boolean not null default true, visivel boolean not null default false,
+    ordem integer not null default 0
+);
+create table if not exists backups_historico (
+    id uuid primary key default gen_random_uuid(),
+    customer_id uuid not null references customers(id) on delete cascade,
+    dados jsonb not null, criado_em timestamptz not null
+);
+create table if not exists login_falhas (
+    id uuid primary key default gen_random_uuid(), chave text not null, em timestamptz not null
+);
+create table if not exists portal_auditoria (
+    id uuid primary key default gen_random_uuid(), em timestamptz not null, usuario text,
+    ip text, acao text not null, detalhe text
+);
+create index if not exists idx_atualizacoes_status_atualizacao on atualizacoes_status(atualizacao_id);
+create index if not exists idx_backups_historico_loja on backups_historico(customer_id, criado_em);
+create index if not exists idx_login_falhas on login_falhas(chave, em);
+create index if not exists idx_portal_auditoria_em on portal_auditoria(em);
+alter table planos enable row level security;
+alter table backups_historico enable row level security;
+alter table login_falhas enable row level security;
+alter table portal_auditoria enable row level security;
