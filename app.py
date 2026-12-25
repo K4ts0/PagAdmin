@@ -12,6 +12,7 @@ O programa local de cada cliente fala com este portal por duas rotas públicas
 (/api/registrar e /api/checkin) — o resto (login, painel) é só para você.
 """
 
+import math
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,7 @@ import psycopg
 import psycopg.rows
 from psycopg.types.json import Jsonb
 from flask import Flask, request, jsonify, session, redirect, url_for, render_template, Response
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # O banco guarda tudo em UTC (padrão, e evita ambiguidade com clientes em fusos
@@ -31,6 +33,13 @@ from werkzeug.security import generate_password_hash, check_password_hash
 FUSO_EXIBICAO = ZoneInfo("America/Sao_Paulo")
 
 app = Flask(__name__)
+# O Render fica na frente do app: sem isto, o IP gravado de todo cliente era o do proxy.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.config.update(
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),  # o Render define RENDER=true
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,
+)
 app.secret_key = os.environ.get("SECRET_KEY")
 if not app.secret_key:
     raise RuntimeError("Defina a variável de ambiente SECRET_KEY antes de rodar o portal.")
@@ -63,6 +72,22 @@ def get_db():
 
 def agora():
     return datetime.now(timezone.utc)
+
+
+@app.errorhandler(psycopg.OperationalError)
+def banco_indisponivel(e):
+    """O Supabase gratuito pausa o projeto depois de dias sem uso, e aí toda
+    página dava erro 500 sem explicação."""
+    app.logger.error("Banco indisponível: %s", e)
+    msg = "Banco de dados fora do ar. Abra o painel do Supabase e veja se o projeto está pausado."
+    if request.path.startswith("/api/") or request.is_json:
+        return jsonify({"error": msg}), 503
+    return msg, 503
+
+
+def dias_ate(expira_em):
+    """Dias restantes arredondados pra cima: com 23h de licença falta 1 dia, não 0."""
+    return max(0, math.ceil((expira_em - agora()).total_seconds() / 86400))
 
 
 def _ensure_portal_config_table():
@@ -135,12 +160,20 @@ def _migrar_data_agendada_para_timestamp():
     try:
         with conn.cursor() as cur:
             cur.execute("""
+                SELECT data_type FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'atualizacoes' AND column_name = 'data_agendada'
+            """)
+            coluna = cur.fetchone()
+            if not coluna or coluna["data_type"] != "date":
+                return  # já convertida: não regravar a tabela a cada inicialização
+            cur.execute("""
                 ALTER TABLE atualizacoes
                 ALTER COLUMN data_agendada TYPE timestamptz USING data_agendada::timestamptz
             """)
         conn.commit()
-    except Exception:
+    except Exception as e:
         conn.rollback()
+        print(f"[portal] migração de data_agendada falhou: {e}")
     finally:
         conn.close()
 
@@ -150,8 +183,8 @@ try:
     _ensure_backups_table()
     _ensure_atualizacoes_tables()
     _migrar_data_agendada_para_timestamp()
-except Exception:
-    pass
+except Exception as e:
+    print(f"[portal] não consegui preparar as tabelas: {e}")
 
 
 # ============================================================
@@ -169,7 +202,7 @@ def login_requerido(fn):
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if request.method == "GET":
+    if request.method in ("GET", "HEAD"):
         if session.get("admin_id"):
             return redirect(url_for("dashboard"))
         return render_template("login.html", erro=request.args.get("erro"))
@@ -253,8 +286,7 @@ def dashboard():
         d = dict(c)
         expira_em = d.get("expira_em")
         if expira_em:
-            dias_restantes = (expira_em - agora()).days
-            d["dias_restantes"] = max(0, dias_restantes)
+            d["dias_restantes"] = dias_ate(expira_em)
             d["licenca_ativa"] = expira_em > agora() and d.get("licenca_status") == "ATIVA"
         else:
             d["dias_restantes"] = None
@@ -407,7 +439,7 @@ def api_qrcode_pix():
     return jsonify({"qrcode_pix": row["valor"] if row else None})
 
 
-@app.route("/clientes/<customer_id>/renovar", methods=["POST"])
+@app.route("/clientes/<uuid:customer_id>/renovar", methods=["POST"])
 @login_requerido
 def renovar_licenca(customer_id):
     plano = request.form.get("plano", "mensal")
@@ -430,6 +462,12 @@ def renovar_licenca(customer_id):
             # definindo o plano deliberadamente.
             nova_expiracao = agora() + timedelta(days=dias)
 
+            # As consultas pegam a licença ATIVA de vencimento mais distante. Sem
+            # encerrar a anterior, trocar "anual" por "mensal" não tinha efeito.
+            cur.execute("""
+                UPDATE licenses SET status = 'SUBSTITUIDA'
+                WHERE customer_id = %s AND status = 'ATIVA'
+            """, (customer_id,))
             cur.execute("""
                 INSERT INTO licenses (customer_id, plano, dias_totais, expira_em, status, emitido_por)
                 VALUES (%s, %s, %s, %s, 'ATIVA', %s)
@@ -441,7 +479,7 @@ def renovar_licenca(customer_id):
     return redirect(url_for("dashboard"))
 
 
-@app.route("/clientes/<customer_id>/cancelar", methods=["POST"])
+@app.route("/clientes/<uuid:customer_id>/cancelar", methods=["POST"])
 @login_requerido
 def cancelar_licenca(customer_id):
     conn = get_db()
@@ -457,7 +495,7 @@ def cancelar_licenca(customer_id):
     return redirect(url_for("dashboard"))
 
 
-@app.route("/clientes/<customer_id>/backup/download")
+@app.route("/clientes/<uuid:customer_id>/backup/download")
 @login_requerido
 def baixar_backup_cliente(customer_id):
     """Baixa o backup mais recente de um cliente como arquivo .json — pra você
@@ -567,7 +605,7 @@ def api_checkin():
         return jsonify({"licenca": {"ativa": False, "dias_restantes": 0}})
 
     ativa = licenca["status"] == "ATIVA" and licenca["expira_em"] > agora()
-    dias_restantes = max(0, (licenca["expira_em"] - agora()).days)
+    dias_restantes = dias_ate(licenca["expira_em"])
     return jsonify({
         "licenca": {
             "ativa": ativa,

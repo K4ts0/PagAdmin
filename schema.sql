@@ -32,7 +32,7 @@ create table if not exists licenses (
     dias_totais integer not null,
     ativado_em timestamptz not null default now(),
     expira_em timestamptz not null,
-    status text not null default 'ATIVA',     -- ATIVA, EXPIRADA, CANCELADA
+    status text not null default 'ATIVA',     -- ATIVA, EXPIRADA, CANCELADA, SUBSTITUIDA
     emitido_por text,                         -- usuário admin que emitiu (nulo = automático/trial)
     observacao text,
     criado_em timestamptz not null default now()
@@ -87,3 +87,13 @@ create table if not exists atualizacoes_status (
     primary key (customer_id, atualizacao_id)
 );
 
+-- O Supabase publica as tabelas do schema public numa API REST. Com RLS ligado e
+-- nenhuma política, essa API não lê nem grava nada aqui. O portal continua
+-- funcionando porque conecta como dono das tabelas, que não passa pelo RLS.
+alter table admin_users enable row level security;
+alter table customers enable row level security;
+alter table licenses enable row level security;
+alter table portal_config enable row level security;
+alter table backups enable row level security;
+alter table atualizacoes enable row level security;
+alter table atualizacoes_status enable row level security;

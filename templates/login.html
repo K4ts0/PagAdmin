@@ -69,8 +69,15 @@
   document.getElementById('btnContinuar').addEventListener('click', async () => {
     const usuario = document.getElementById('inputUsuario').value.trim();
     if (!usuario) return;
-    const res = await fetch('/login/pergunta', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({usuario}) });
-    const j = await res.json();
+    let j;
+    try {
+      const res = await fetch('/login/pergunta', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({usuario}) });
+      j = await res.json();
+      if (!res.ok) throw new Error(j.error);
+    } catch (e) {
+      alert((j && j.error) || 'O portal não respondeu. Tente de novo em alguns instantes.');
+      return;
+    }
     document.getElementById('perguntaTexto').textContent = j.pergunta || 'Usuário não encontrado — verifique e tente novamente.';
     if (j.pergunta) {
       passoUsuario.classList.add('hidden');
