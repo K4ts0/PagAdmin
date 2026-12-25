@@ -33,8 +33,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 FUSO_EXIBICAO = ZoneInfo("America/Sao_Paulo")
 
 app = Flask(__name__)
-# O Render fica na frente do app: sem isto, o IP gravado de todo cliente era o do proxy.
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=1)
 app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")),  # o Render define RENDER=true
@@ -83,6 +82,13 @@ def banco_indisponivel(e):
     if request.path.startswith("/api/") or request.is_json:
         return jsonify({"error": msg}), 503
     return msg, 503
+
+
+def ip_do_cliente():
+    """No Render há mais de um proxy na frente do app; o IP de quem chamou é o
+    primeiro da lista. Só informativo: esse cabeçalho pode ser forjado."""
+    lista = request.headers.get("X-Forwarded-For", "")
+    return (lista.split(",")[0].strip() or request.remote_addr or "")[:45]
 
 
 def dias_ate(expira_em):
@@ -553,7 +559,7 @@ def api_registrar():
                 INSERT INTO customers (install_id, nome, email, cidade, bairro, telefone, last_seen_at, last_seen_ip)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
-            """, (install_id, nome, email, cidade, bairro, telefone, agora(), request.remote_addr))
+            """, (install_id, nome, email, cidade, bairro, telefone, agora(), ip_do_cliente()))
             customer_id = cur.fetchone()["id"]
             # Sem trial automático: o cliente só usa o sistema depois de pagar.
             # Nenhuma licença é criada aqui — fica sem licença ativa até o dono
@@ -589,7 +595,7 @@ def api_checkin():
             cur.execute("""
                 UPDATE customers SET last_seen_at = %s, last_seen_ip = %s, app_version = %s
                 WHERE id = %s
-            """, (agora(), request.remote_addr, data.get("app_version"), cliente["id"]))
+            """, (agora(), ip_do_cliente(), data.get("app_version"), cliente["id"]))
 
             cur.execute("""
                 SELECT * FROM licenses WHERE customer_id = %s
